@@ -1,0 +1,144 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String          @id @default(cuid())
+  email            String          @unique
+  name             String
+  role             String          @default("traveler") // traveler | manager | admin
+  locale           String          @default("en")
+  notificationSettings String      @default("{}") // JSON
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  profile          TravelerProfile?
+  trips            Trip[]
+  notifications    Notification[]
+}
+
+model TravelerProfile {
+  id                    String  @id @default(cuid())
+  userId                String  @unique
+  user                  User    @relation(fields: [userId], references: [id])
+  loyaltyPrograms       String  @default("[]") // JSON: [{carrier, number, tier}]
+  seatPreference        String  @default("aisle") // aisle | window | middle
+  cabin                 String  @default("economy") // economy | business | first
+  maxStops              Int     @default(1)
+  preferredAirports     String  @default("[]") // JSON: ["LHR","CDG"]
+  connectionToleranceMin Int    @default(60)
+  updatedAt             DateTime @updatedAt
+}
+
+model Trip {
+  id           String        @id @default(cuid())
+  userId       String
+  user         User          @relation(fields: [userId], references: [id])
+  bookingRef   String
+  carrier      String
+  status       String        @default("upcoming") // upcoming | active | disrupted | completed | cancelled
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  segments         FlightSegment[]
+  claims           ClaimCase[]
+  rebookingOptions RebookingOption[]
+}
+
+model FlightSegment {
+  id            String   @id @default(cuid())
+  tripId        String
+  trip          Trip     @relation(fields: [tripId], references: [id])
+  flightNumber  String
+  operatingCarrier String
+  origin        String
+  destination   String
+  scheduledDep  DateTime
+  scheduledArr  DateTime
+  actualDep     DateTime?
+  actualArr     DateTime?
+  status        String   @default("scheduled") // scheduled | boarding | departed | landed | delayed | cancelled | diverted
+
+  disruptions   DisruptionEvent[]
+}
+
+model DisruptionEvent {
+  id          String   @id @default(cuid())
+  segmentId   String
+  segment     FlightSegment @relation(fields: [segmentId], references: [id])
+  type        String   // delay | cancellation | diversion | gate_change
+  severity    String   // low | medium | high | critical
+  detectedAt  DateTime @default(now())
+  source      String   // polling | webhook | manual
+  dedupeKey   String   @unique
+  rawPayload  String   @default("{}") // JSON
+  status      String   @default("detected") // detected | validated | actioned | archived
+  updatedAt   DateTime @updatedAt
+}
+
+model CompensationRule {
+  id           String  @id @default(cuid())
+  region       String  // EU | US | UK
+  carrierScope String  @default("[]") // JSON: [] means all carriers
+  minDelayMin  Int     // minimum delay in minutes to qualify
+  maxPayoutEur Float
+  formula      String  // JSON describing payout tiers
+  exclusions   String  @default("[]") // JSON: extraordinary circumstances, etc.
+  isActive     Boolean @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model ClaimCase {
+  id                  String   @id @default(cuid())
+  tripId              String
+  trip                Trip     @relation(fields: [tripId], references: [id])
+  status              String   @default("draft") // draft | ready_to_submit | submitted | waiting_on_airline | approved | rejected | paid | closed
+  eligibilityOutcome  String   @default("{}") // JSON: {eligible, amount, rule, reason}
+  filingStatus        String?
+  submissionPayload   String   @default("{}") // JSON
+  payoutAmount        Float?
+  auditNotes          String   @default("[]") // JSON: [{timestamp, action, actor, note}]
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  documents           ClaimDocument[]
+}
+
+model ClaimDocument {
+  id          String    @id @default(cuid())
+  claimId     String
+  claim       ClaimCase @relation(fields: [claimId], references: [id])
+  type        String    // ticket | boarding_pass | receipt | correspondence
+  filename    String
+  url         String
+  uploadedAt  DateTime  @default(now())
+}
+
+model RebookingOption {
+  id             String  @id @default(cuid())
+  tripId         String
+  trip           Trip    @relation(fields: [tripId], references: [id])
+  itinerary      String  // JSON: [{flightNumber, origin, destination, dep, arr, carrier}]
+  score          Float
+  explanation    String  // human-readable reason why this was ranked
+  fareDelta      Float   @default(0) // price difference from original
+  riskIndicators String  @default("[]") // JSON: ["tight_connection", "single_carrier"]
+  createdAt      DateTime @default(now())
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  channel     String   // email | sms | push
+  template    String
+  payload     String   @default("{}") // JSON
+  status      String   @default("pending") // pending | sent | failed
+  sentAt      DateTime?
+  createdAt   DateTime @default(now())
+}
